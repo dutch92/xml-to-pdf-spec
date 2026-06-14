@@ -27,13 +27,20 @@ In this document:
 Conforming implementation MUST process a document in the following conceptual order:
 
 1. Parse XML.
-2. Validate core structure, namespaces, version and document grammar.
-3. Resolve extension declarations and activate fallbacks where needed.
-4. Resolve resources.
-5. Resolve styles and inherited properties.
-6. Build the logical document tree.
-7. Layout each logical `Page` into one or more physical pages.
-8. Render physical pages to the target output format.
+2. Build a preliminary XML document tree.
+3. Validate namespaces, version, extension declarations and top-level structure.
+4. Resolve extension declarations and activate fallbacks where needed.
+5. Build the effective document tree after fallback replacement.
+6. Validate the effective document grammar.
+7. Resolve resources.
+8. Resolve styles and inherited properties.
+9. Build the logical layout tree.
+10. Layout each logical `Page` into one or more physical pages.
+11. Render physical pages to the target output format.
+
+The effective document tree is the document tree after unsupported optional extension elements have been replaced by activated `Fallback` content or ignored according to the extension rules.
+
+Validation of element content models MUST be performed against the effective document tree.
 
 A conforming implementation MUST stop processing at the first fatal error.
 
@@ -66,7 +73,13 @@ Rules:
 - A `Document` MUST contain at least one `Page`.
 - A `Document` MAY contain `Metadata`, `Extensions`, `Resources`, `Styles`, and one or more `Page` elements.
 - A `Document` MUST NOT directly contain flow elements.
-- Recommended top-level order is `Metadata?`, `Extensions?`, `Resources?`, `Styles?`, `Page+`.
+- Top-level children MUST follow the `Document` content model order.
+
+Content model:
+
+```text
+Document = Metadata?, Extensions?, Resources?, Styles?, Page+
+```
 
 ## 5. Core Terminology
 
@@ -145,12 +158,24 @@ Rules:
 - `Page` MUST support individual page margin properties: `marginTop`, `marginRight`, `marginBottom`, and `marginLeft`.
 - Individual page margin properties MUST override the corresponding side resolved from the `margin` shorthand.
 - Automatic pagination MUST NOT move flow content across logical `Page` boundaries.
+- A `Page` MAY omit `Body` only when the page has no body flow content.
+- A `Page` MUST NOT contain more than one `Body`.
+- Flow content for a `Page` MUST appear inside `Body`.
+- `Page` children MUST follow the `Page` content model order.
 
 Named page sizes for v1:
 
 - `A0`, `A1`, `A2`, `A3`, `A4`, `A5`
 - `Letter`
 - `Legal`
+
+Content model:
+
+```text
+Page = Underlay*, Header?, Body?, Footer?, Overlay*
+```
+
+If `Body` is absent, the logical `Page` produces exactly one physical page unless a future version defines another mechanism.
 
 ### Page Areas
 
@@ -165,6 +190,7 @@ The physical page geometry consists of:
 Rules:
 
 - Page Content Rectangle is Page Box minus page margins.
+- Body Area is Page Content Rectangle minus `Header` height and `headerGap` when `Header` is present, and minus `Footer` height and `footerGap` when `Footer` is present.
 - `Header` and `Footer` MUST have explicit `height` when present.
 - `Header` and `Footer` heights MUST use absolute length units.
 - `Header` and `Footer` MUST repeat on every physical page generated from the logical `Page`.
@@ -173,6 +199,17 @@ Rules:
 - If `Header` is absent, `headerGap` MUST NOT reduce Body Area.
 - If `Footer` is absent, `footerGap` MUST NOT reduce Body Area.
 - If header height, footer height and gaps exceed the Page Content Rectangle height, the implementation MUST report `PAGE_GEOMETRY_ERROR`.
+
+`Header` and `Footer` are static local flow containers.
+
+Content model:
+
+```text
+Header = StaticFlowElement*
+Footer = StaticFlowElement*
+```
+
+`Header` and `Footer` content MUST be laid out independently within their own fixed-height areas and MUST NOT create additional physical pages.
 
 ## 7. Positioned Layers
 
@@ -187,7 +224,7 @@ Rules:
 
 <Overlay scope="first-page" coordinateSpace="body">
   <Position x="120mm" y="180mm" width="50mm">
-    <Image src="#stamp" width="35mm" fit="contain" />
+    <Image src="#stamp" width="35mm" height="35mm" fit="contain" />
     <Paragraph fontSize="8pt" textAlign="center">Approved</Paragraph>
   </Position>
 </Overlay>
@@ -199,6 +236,13 @@ Rules:
 - `Underlay` and `Overlay` MUST NOT participate in pagination.
 - `Underlay` and `Overlay` content MUST NOT affect body flow layout.
 - `Underlay` and `Overlay` MAY visually overlap `Header`, `Body`, `Footer`, or each other.
+
+Content model:
+
+```text
+Underlay = Position*
+Overlay = Position*
+```
 
 Rendering order:
 
@@ -273,6 +317,10 @@ Rules:
 - Children of `Position` MUST be laid out in document order using a local flow layout.
 - `Position` content MUST NOT create physical pages.
 - If `Position` content exceeds available bounds, overflow MUST be handled according to `overflow`.
+- If `width` is omitted, the available inline size MUST extend from `x` to the right edge of the selected coordinate space.
+- If `height` is omitted or `auto`, the positioned box height MUST be determined by content.
+- `overflow` applies only when an explicit `height` is provided or when content exceeds the bottom edge of the selected coordinate space.
+- Content outside the selected coordinate space MUST be handled according to `overflow`.
 
 `overflow` values:
 
@@ -295,6 +343,12 @@ Allowed `Position` children in v1:
 - `Image`
 - `Table`
 - `Spacer`
+
+Content model:
+
+```text
+Position = StaticFlowElement+
+```
 
 Disallowed `Position` children in v1:
 
@@ -329,6 +383,12 @@ Rules:
 - `Body` flow content MUST participate in automatic pagination.
 - Flow elements inside `Body` MUST be laid out in document order unless a later section defines element-specific layout behavior.
 
+Content model:
+
+```text
+Body = FlowElement*
+```
+
 Minimal v1 flow elements:
 
 - `Group`
@@ -340,9 +400,21 @@ Minimal v1 flow elements:
 - `Columns`
 - `Spacer`
 - `PageBreak`
-- `ColumnBreak`
+
+`ColumnBreak` is a column control element. It is valid only in automatic column flow mode.
 
 `Text` and `LineBreak` are inline elements, not flow elements.
+
+Static local flow elements:
+
+- `Block`
+- `Paragraph`
+- `Heading`
+- `Image`
+- `Table`
+- `Spacer`
+
+Static local flow elements are allowed in fixed page areas and positioned layer containers. They use local flow layout and MUST NOT create physical pages.
 
 ## 9. Group and Block
 
@@ -365,6 +437,13 @@ Rules:
 - `Group` MUST NOT have box properties such as `margin`, `padding`, `border`, `background`, `width`, or `height`.
 - `Group` MAY define fragmentation behavior.
 - If `keepTogether="true"`, the layout engine MUST first attempt to place all child flow elements within the same physical page.
+- `Group` MAY contain zero or more flow elements.
+
+Content model:
+
+```text
+Group = FlowElement*
+```
 
 ### Block
 
@@ -382,6 +461,12 @@ Rules:
 - `Block` MAY contain flow elements.
 - `Block` MAY define box properties.
 - `Block` MAY fragment between child flow elements when its `split` value permits fragmentation.
+
+Content model:
+
+```text
+Block = FlowElement*
+```
 
 Summary:
 
@@ -430,6 +515,23 @@ Element-specific permitted break points:
 - `Columns` automatic mode: column and page fragment boundaries.
 - `Columns` explicit mode: independently inside each `Column` flow.
 
+### Constraint Priority
+
+When pagination constraints conflict, implementations MUST resolve them using the following priority order:
+
+1. Document validity and page geometry constraints.
+2. Explicit breaks: `PageBreak`, `ColumnBreak`, `breakBefore`, and `breakAfter`.
+3. Hard fragmentation constraints: `split="never"` and atomic elements with no internal break points.
+4. Context validity constraints, such as column breaks only in automatic column flow mode.
+5. Keep constraints: `keepTogether` and `keepWithNext`.
+6. `widows` and `orphans`.
+7. Soft fragmentation preferences: `split="avoid"` and `breakBefore="avoid"` or `breakAfter="avoid"`.
+8. Column balancing preferences.
+
+Higher-priority constraints MUST be honored before lower-priority constraints.
+
+Lower-priority constraints MAY be violated when honoring them would violate a higher-priority constraint or make layout impossible.
+
 ### keepWithNext
 
 `keepWithNext` links a flow element to its immediately following sibling.
@@ -455,6 +557,8 @@ Rules:
 - `breakBefore="page"` MUST start the element on the next physical page.
 - `breakAfter="page"` MUST start the following element on the next physical page.
 - `breakBefore="column"` and `breakAfter="column"` are valid only in a `Columns` automatic flow context.
+- `breakBefore="avoid"` means the layout engine SHOULD avoid a fragmentation break immediately before the element.
+- `breakAfter="avoid"` means the layout engine SHOULD avoid a fragmentation break immediately after the element.
 - If a column break is requested outside a column context, the implementation MUST report `DOCUMENT_VALIDATION_ERROR`.
 
 ### PageBreak
@@ -497,10 +601,19 @@ Rules:
 
 Rules:
 
+- `Columns` MUST define `count`.
+- `count` MUST be a positive integer.
 - `Columns` MUST partition its available inline size into equal-width Column Areas.
 - `gap` MUST use absolute length units.
 - `Columns` MUST NOT affect flow elements before or after itself.
 - Flow content after `Columns` MUST resume in the parent flow layout mode.
+
+Content model:
+
+```text
+Columns = (FlowElement | ColumnBreak)* | Column+
+Column = FlowElement*
+```
 
 ### Automatic Column Flow
 
@@ -540,6 +653,10 @@ Rules:
 - `Columns` MUST NOT mix direct flow elements and `Column` children.
 - In explicit column grouping mode, each `Column` has independent flow.
 - In explicit column grouping mode, `balance` MUST be treated as `none`.
+- In explicit column grouping mode, each `Column index` MUST be a positive integer.
+- In explicit column grouping mode, `Column index` values MUST be unique within the `Columns` element.
+- In explicit column grouping mode, the number of `Column` children MUST equal `count`.
+- If `Column index` is omitted, columns MUST be assigned indexes by document order starting at `1`.
 
 ### balance
 
@@ -578,6 +695,12 @@ Allowed inline content in v1:
 - `LineBreak`
 - `PageNumber`
 - `TotalPages`
+
+Content model:
+
+```text
+InlineContent = character data | Text | LineBreak | PageNumber | TotalPages
+```
 
 ### Text
 
@@ -641,6 +764,12 @@ Rules:
 - `Paragraph` MAY fragment only between generated line boxes when `split="auto"`.
 - `Paragraph` MUST NOT split inside a line box.
 
+Content model:
+
+```text
+Paragraph = InlineContent*
+```
+
 ### Heading
 
 `Heading` is a rendering flow element representing a structural heading.
@@ -662,6 +791,12 @@ Rules:
 - `Heading` MAY define margin, padding, border and background.
 - `Heading` MAY contain the same inline content model as `Paragraph`.
 - `Heading` MAY contain multiple line boxes but MUST NOT fragment unless `split` is explicitly set to `auto`.
+
+Content model:
+
+```text
+Heading = InlineContent*
+```
 
 ### whiteSpace
 
@@ -744,6 +879,17 @@ Rules:
 - `height="auto"` MUST be determined by content.
 - If min/max constraints conflict, min constraints MUST win over max constraints.
 
+### Painting Properties
+
+`opacity` controls the opacity of an element and its rendered descendants.
+
+Rules:
+
+- `opacity` MUST be a decimal number from `0` to `1`, inclusive.
+- `opacity="0"` means fully transparent.
+- `opacity="1"` means fully opaque.
+- If `opacity` is omitted, `1` MUST be used.
+
 ### Length Units
 
 Absolute length units:
@@ -822,6 +968,8 @@ Rules:
 - `fill` MUST scale image content to exactly fill the specified width and height; aspect ratio MAY be distorted.
 - `contain` MUST scale image content uniformly so the entire image fits within the box; empty space MAY remain.
 - `cover` MUST scale image content uniformly so the box is fully covered; content MAY be clipped.
+- `fit` MUST affect rendering only when both `width` and `height` are specified.
+- If `fit` is specified while `width` or `height` is omitted, the implementation MUST ignore `fit`.
 
 Default:
 
@@ -878,6 +1026,17 @@ TableHeader repeat = true
 TableFooter repeat = false
 ```
 
+Content model:
+
+```text
+Table = TableHeader?, TableBody, TableFooter?
+TableHeader = Row+
+TableBody = Row+
+TableFooter = Row+
+Row = Cell+
+Cell = FlowElement*
+```
+
 ### Header and Footer Repetition
 
 Rules:
@@ -920,7 +1079,8 @@ A Cell MAY fragment only when the Row or row group that contains it is allowed t
 Rules:
 
 - Resource `id` MUST be unique within `Document`.
-- References to resources MUST use `#id` syntax.
+- Resource references MUST use `#id` syntax.
+- Element attributes that accept external resources MAY also accept implementation-resolvable URIs when explicitly allowed by the element definition.
 - A conforming implementation MUST report `RESOURCE_RESOLUTION_ERROR` when a referenced required resource cannot be resolved.
 
 ### Font Resources
@@ -1088,6 +1248,7 @@ Rules:
 - Core elements and attributes belong to the core namespace.
 - Unknown elements or attributes in the core namespace MUST cause `DOCUMENT_VALIDATION_ERROR`.
 - Elements and attributes from non-core namespaces are extension elements or extension attributes.
+- Supported extension elements MAY extend core content models only in positions explicitly defined by the extension implementation.
 - Extension support requirements MUST be declared only in the `Extensions` section.
 - An extension element or extension attribute MUST NOT define its own required flag.
 - Any non-core namespace used in document content MUST be declared in `Extensions`.
@@ -1259,7 +1420,7 @@ message: Header, footer, and gaps exceed available page content height.
 
     <Overlay scope="last-page" coordinateSpace="body">
       <Position x="120mm" y="180mm" width="50mm">
-        <Image src="#stamp" width="35mm" fit="contain" />
+        <Image src="#stamp" width="35mm" height="35mm" fit="contain" />
         <Paragraph fontSize="8pt" textAlign="center">Approved</Paragraph>
       </Position>
     </Overlay>
